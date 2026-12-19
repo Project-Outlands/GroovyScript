@@ -20,7 +20,6 @@ public class ObjectMapperMetaMethod extends MetaMethod implements IDocumented {
     ObjectMapperMetaMethod(AbstractObjectMapper<?> closure, Class<?>[] nativeParamTypes, Class<?> owner) {
         super(nativeParamTypes);
         this.closure = closure;
-        this.nativeParamTypes = nativeParamTypes;
         this.owner = owner;
     }
 

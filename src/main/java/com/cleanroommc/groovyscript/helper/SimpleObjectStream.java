@@ -93,7 +93,7 @@ public class SimpleObjectStream<T> extends AbstractList<T> {
         return this;
     }
 
-    public SimpleObjectStream<T> removeFirst() {
+    public SimpleObjectStream<T> removeFirstMatching() {
         Objects.requireNonNull(this.remover);
         for (int i = 0, n = this.recipes.size(); i < n; i++) {
             T recipe = this.recipes.get(i);

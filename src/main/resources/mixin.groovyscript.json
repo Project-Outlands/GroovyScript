@@ -1,14 +1,16 @@
 {
   "package": "com.cleanroommc.groovyscript.core.mixin",
+  "plugin": "com.cleanroommc.groovyscript.core.GroovyScriptMixinConfigPlugin",
   "refmap": "mixins.groovyscript.refmap.json",
   "target": "@env(DEFAULT)",
-  "minVersion": "0.8",
-  "compatibilityLevel": "JAVA_8",
+  "minVersion": "0.8.7",
+  "compatibilityLevel": "JAVA_25",
   "mixins": [
     "CommandHandlerAccessor",
     "CreativeTabsAccessor",
     "EntityAccessor",
     "EntityItemMixin",
+    "EntityVillagerAccessor",
     "EventBusMixin",
     "FluidStackMixin",
     "ForgeRegistryMixin",

@@ -9,7 +9,6 @@ import com.cleanroommc.groovyscript.api.IGroovyContainer;
 import com.cleanroommc.groovyscript.api.INamed;
 import com.cleanroommc.groovyscript.compat.mods.GroovyContainer;
 import com.cleanroommc.groovyscript.compat.mods.GroovyPropertyContainer;
-import com.github.bsideup.jabel.Desugar;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -27,7 +26,6 @@ import java.util.function.Function;
  * @param aliases    all aliases the container has
  * @param registries all registries the container has
  */
-@Desugar
 public record ContainerHolder(String id, String name, String access, Function<String, String> header,
                               Collection<String> aliases, Collection<INamed> registries) {
 

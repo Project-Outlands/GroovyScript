@@ -3,169 +3,300 @@ import org.jetbrains.gradle.ext.Gradle
 plugins {
     id 'java'
     id 'java-library'
+    id 'maven-publish'
+    id 'com.gradleup.shadow' version '9.6.1'
     id 'org.jetbrains.gradle.plugin.idea-ext' version '1.4.1'
-    id 'com.gtnewhorizons.retrofuturagradle' version '2.0.3'
-    id 'com.gradleup.shadow' version '9.6.+'
-    // Every convention plugin except style, GroovyScript keeps its own formatting
-    id 'com.cleanroommc.conventions.base'
-    id 'com.cleanroommc.conventions.license'
-    id 'com.cleanroommc.conventions.annotations'
-    id 'com.cleanroommc.conventions.publishing'
-    id 'com.cleanroommc.conventions.mod'
+    id 'top.outlands.unimined' version '1.4.50'
+    id 'net.kyori.blossom' version '2.2.0'
 }
 
-conventions {
-    beginFrom = 2022
-    repositoryUrl = 'https://github.com/CleanroomMC/GroovyScript'
-    header {
-        // Derived from Prominic's Groovy Language Server, under Apache 2.0
-        exclude('net/prominic/**')
+version = mod_version
+group = root_package
+
+base {
+    archivesName = mod_id
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
     }
+    if (generate_sources_jar.toBoolean()) {
+        withSourcesJar()
+    }
+    if (generate_javadocs_jar.toBoolean()) {
+        withJavadocJar()
+    }
+}
+
+configurations {
+    modCompileOnly
+    modRuntimeOnly
+    runtimeOnly.extendsFrom modRuntimeOnly
+
+    // Variant mods share class names but expose different APIs. Remap them independently so
+    // TinyRemapper cannot resolve one variant's classes from the other variant's jar.
+    ic2ExperimentalCompileOnly
+    ic2ClassicCompileOnly
+    iceAndFireRotnCompileOnly
+    iceAndFireNormalCompileOnly
+
+    compileOnly.extendsFrom(
+            modCompileOnly,
+            ic2ExperimentalCompileOnly,
+            ic2ClassicCompileOnly,
+            iceAndFireRotnCompileOnly,
+            iceAndFireNormalCompileOnly)
+}
+
+// Repository content is configured before Unimined evaluates Minecraft: exclusiveContent mutates
+// repository descriptors and therefore cannot be applied after a repository has been used.
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'GTCEuExclusive'
+                url = 'https://maven.gtceu.com'
+            }
+        }
+        filter {
+            includeGroup 'codechicken'
+            includeGroup 'crazypants'
+            includeGroup 'com.enderio'
+        }
+    }
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'ModMavenExclusive'
+                url = 'https://modmaven.dev'
+            }
+        }
+        filter {
+            includeGroup 'TechReborn'
+        }
+    }
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'BlameJaredExclusive'
+                url = 'https://maven.blamejared.com'
+            }
+        }
+        filter {
+            includeGroup 'mezz.jei'
+        }
+    }
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'CleanroomHEIExclusive'
+                url = 'https://maven.cleanroommc.com'
+            }
+        }
+        filter {
+            includeGroup 'mezz'
+        }
+    }
+    // CurseMaven is primary. Cleanroom's mirror is a fallback for projects that disable
+    // third-party downloads on CurseForge.
+    maven {
+        name = 'CurseMaven'
+        url = 'https://cursemaven.com'
+    }
+    maven {
+        name = 'CleanroomCurseMaven'
+        url = 'https://curse.cleanroommc.com'
+    }
+    maven {
+        name = 'CentralMirror'
+        url = 'https://maven.aliyun.com/repository/central/'
+        content {
+            excludeGroup 'curse.maven'
+        }
+    }
+    maven {
+        name = 'Modrinth'
+        url = 'https://api.modrinth.com/maven'
+    }
+    mavenCentral()
+
+    def centralMirror = repositories.findByName('CentralMirror')
+    repositories.remove(centralMirror)
+    repositories.addFirst(centralMirror)
+}
+
+// Unimined materializes the patched Minecraft + loader jar as a synthetic local component.
+// Never query remote repositories for it.
+repositories.all { repository ->
+    if (repository.name != 'uniminedMaven') {
+        repository.content {
+            excludeGroup('net.minecraft')
+        }
+    }
+}
+
+def mixinConfigs = fileTree('src/main/resources') {
+    include 'mixin.groovyscript*.json'
+}.files.collect { it.name }.sort()
+
+def remapTaskName = enable_shadow.toBoolean() ? 'remapShadowJar' : 'remapJar'
+
+unimined.minecraft {
+    version '1.12.2'
+
+    mappings {
+        mcp('stable', '39-1.12')
+    }
+
+    outlands {
+        jarMetadata {
+            license mod_license
+            if (is_coremod.toBoolean()) {
+                coreMod coremod_plugin_class_name
+                alsoMod coremod_includes_mod.toBoolean()
+            }
+        }
+        loader '0.13.2'
+        runs.all {
+            // In a development run the mod is a directory, so mcmod.info is not read. Register every
+            // GroovyScript mixin config explicitly, exactly as the production jar declaration would.
+            systemProperty('outlands.dev.mixin', mixinConfigs.join(','))
+            args += ['--username', minecraft_username]
+            def extraArgs = extra_jvm_args
+            if (extraArgs != null && !extraArgs.trim().isEmpty()) {
+                jvmArgs += extraArgs.split { '\\s+' }.toList()
+            }
+            if (enable_foundation_debug.toBoolean()) {
+                systemProperty('foundation.dump', 'true')
+                systemProperty('foundation.verbose', 'true')
+            }
+            if (is_coremod.toBoolean()) {
+                systemProperty('fml.coreMods.load', coremod_plugin_class_name)
+            }
+            jvmArgs += [
+                    '-ea:com.cleanroommc.groovyscript',
+                    '-Dmixin.checks.interfaces=true',
+                    '-Dmixin.debug.export=true',
+                    '-Dterminal.jline=true'
+            ]
+            if (project.dev_use_examples_folder.toBoolean()) {
+                systemProperty('groovyscript.use_examples_folder', 'true')
+            }
+            if (project.dev_run_ls.toBoolean()) {
+                systemProperty('groovyscript.run_ls', 'true')
+            }
+            if (project.dev_generate_examples.toBoolean()) {
+                systemProperty('groovyscript.generate_examples', 'true')
+            }
+            if (project.dev_generate_wiki.toBoolean()) {
+                systemProperty('groovyscript.generate_wiki', 'true')
+            }
+            if (project.dev_generate_and_crash.toBoolean()) {
+                systemProperty('groovyscript.generate_and_crash', 'true')
+            }
+            if (project.dev_log_missing_lang_keys.toBoolean()) {
+                systemProperty('groovyscript.log_missing_lang_keys', 'true')
+            }
+            if (project.dev_disable_cache.toBoolean()) {
+                systemProperty('groovyscript.disable_cache', 'true')
+            }
+            return
+        }
+    }
+
+    defaultRemapJar = false
+
+    remap(tasks.named(enable_shadow.toBoolean() ? 'shadowJar' : 'jar').get()) {
+        mixinRemap {
+            enableBaseMixin()
+            enableMixinExtra()
+        }
+    }
+
     mods {
-        curseforge = '687577'
-        modrinth = 'GJaDRTrb'
-        curseforge {
-            javaVersions.add(JavaVersion.VERSION_1_8)
-            client = true
-            server = true
-            requires 'mixin-booter'
-            // Mods that GroovyScript has compat for
-            optional 'actually-additions', 'additional-enchanted-miner', 'advanced-mortars', 'advanced-rocketry',
-                    'advanced-rocketry-2', 'aether', 'alchemistry', 'angry-pixel-the-betweenlands-mod',
-                    'applied-energistics-2', 'arcane-archives', 'arcane-world', 'astral-sorcery', 'atum', 'avaritia-1-10',
-                    'better-with-addons', 'bewitchment', 'blood-arsenal', 'blood-magic', 'botania', 'botania-tweaks',
-                    'botanic-additions', 'bwm-suite', 'bwm-core', 'calculator', 'chisel', 'compact-machines',
-                    'constructs-armory', 'cyclic', 'draconic-evolution', 'ender-io', 'essentialcraft-4-unofficial',
-                    'evilcraft', 'extended-crafting', 'extrabotany', 'extra-utilities', 'forestry', 'future-mc',
-                    'had-enough-items', 'horse-power', 'ic2-classic', 'ice-and-fire-dragons', 'immersive-engineering',
-                    'immersive-petroleum', 'industrial-craft', 'industrial-foregoing', 'inspirations',
-                    'integrated-dynamics', 'lazy-ae2', 'magneticraft', 'mct-immersive-technology', 'mekanism',
-                    'mystical-agriculture', 'natures-aura', 'pneumaticcraft-repressurized', 'primal-tech', 'prodigy-tech',
-                    'projecte', 'pyrotech', 'random-things', 'rustic', 'roots', 'silents-gems', 'techreborn', 'thaumcraft',
-                    'the-aurorian', 'thermal-expansion', 'tinkers-construct', 'tinkers-complement', 'woot'
+        remap(configurations.modCompileOnly)
+        remap(configurations.modRuntimeOnly)
+        remap(configurations.ic2ExperimentalCompileOnly)
+        remap(configurations.ic2ClassicCompileOnly)
+        remap(configurations.iceAndFireRotnCompileOnly)
+        remap(configurations.iceAndFireNormalCompileOnly)
+    }
+}
+
+apply from: 'gradle/scripts/dependencies.gradle'
+
+apply from: 'gradle/scripts/compat-dependencies.gradle'
+
+sourceSets {
+    main {
+        blossom {
+            javaSources {
+                property('mod_id', mod_id)
+                property('mod_name', mod_name)
+                property('mod_version', mod_version)
+                property('groovy_version', groovy_version)
+                property('package', "${root_package}.${mod_id}")
+            }
+            resources {
+                property('mod_id', mod_id)
+                property('mod_name', mod_name)
+                property('mod_version', mod_version)
+                property('mod_description', mod_description)
+                property('mod_authors', mod_authors.toString().split(',').findAll { !it.isBlank() }.collect { "\"${it.strip()}\"" }.join(', '))
+                property('mod_credits', mod_credits)
+                property('mod_url', mod_url)
+                property('mod_update_json', mod_update_json)
+                property('mod_logo_path', mod_logo_path)
+                property('mod_issue_tracker', mod_issue_tracker)
+                property('mod_mixin_configs', mixinConfigs.collect { "\"${it}\"" }.join(', '))
+            }
         }
-        modrinth {
-            requires 'mixinbooter'
-        }
     }
 }
 
-publishMods {
-    displayName = "GroovyScript \u2212 ${project.version}"
-    additionalFiles.from(tasks.named('shadowJar'), tasks.named('sourcesJar'))
-}
-
-minecraft {
-    mcVersion = '1.12.2'
-    mcpMappingChannel = 'stable'
-    mcpMappingVersion = '39'
-    useDependencyAccessTransformers = true
-
-    injectedTags = [
-            VERSION       : project.version.toString(),
-            MODID         : 'groovyscript',
-            MODNAME       : 'GroovyScript',
-            GROOVY_VERSION: groovy_version
-    ]
-
-    extraRunJvmArguments.addAll('-ea:com.cleanroommc.groovyscript', '-Dmixin.checks.interfaces=true', '-Dmixin.debug.export=true', '-Dterminal.jline=true')
-    if (project.dev_use_examples_folder.toBoolean()) {
-        extraRunJvmArguments.add('-Dgroovyscript.use_examples_folder=true')
-    }
-    if (project.dev_run_ls.toBoolean()) {
-        extraRunJvmArguments.add('-Dgroovyscript.run_ls=true')
-    }
-    if (project.dev_generate_examples.toBoolean()) {
-        extraRunJvmArguments.add('-Dgroovyscript.generate_examples=true')
-    }
-    if (project.dev_generate_wiki.toBoolean()) {
-        extraRunJvmArguments.add('-Dgroovyscript.generate_wiki=true')
-    }
-    if (project.dev_generate_and_crash.toBoolean()) {
-        extraRunJvmArguments.add('-Dgroovyscript.generate_and_crash=true')
-    }
-    if (project.dev_log_missing_lang_keys.toBoolean()) {
-        extraRunJvmArguments.add('-Dgroovyscript.log_missing_lang_keys=true')
-    }
-    if (project.dev_disable_cache.toBoolean()) {
-        extraRunJvmArguments.add('-Dgroovyscript.disable_cache=true')
-    }
-}
-
-tasks.named('injectTags') {
-    outputClassName = 'com.cleanroommc.groovyscript.Tags'
-}
-
-apply from: 'repositories.gradle'
-apply from: 'dependencies.gradle'
-
-dependencies {
-    // Jabel compiles modern Java syntax down to Java 8 bytecode
-    annotationProcessor 'com.github.bsideup.jabel:jabel-javac-plugin:1.0.0'
-    // Workaround for https://github.com/bsideup/jabel/issues/174
-    annotationProcessor 'net.java.dev.jna:jna-platform:5.13.0'
-    compileOnly('com.github.bsideup.jabel:jabel-javac-plugin:1.0.0') {
-        transitive = false
-    }
-    // Allow jdk.unsupported classes like sun.misc.Unsafe, workaround for JDK-8206937
-    patchedMinecraft 'me.eigenraven.java8unsupported:java-8-unsupported-shim:1.0.0'
-
-    def mixin = modUtils.enableMixins('zone.rong:mixinbooter:11.18', 'mixins.groovyscript.refmap.json')
-    api(mixin) {
-        transitive = false
-    }
-    annotationProcessor mixin
-}
-
-def modernJava = { JavaToolchainSpec spec ->
-    spec.languageVersion = JavaLanguageVersion.of(16)
-    spec.vendor = JvmVendorSpec.AZUL
-}
-
-tasks.named('compileJava', JavaCompile) {
-    options.release = 8
-    javaCompiler = javaToolchains.compilerFor(modernJava)
-}
-
-// Jabel only patches javac, so javadoc has to read the sources as Java 16
-tasks.named('javadoc', Javadoc) {
-    javadocTool = javaToolchains.javadocToolFor(modernJava)
-    options.source = '16'
-    // Mixin requires @reason on every @Overwrite
-    options.tags('reason:a:Reason:')
-}
-
-processResources {
-    def modVersion = project.version.toString()
-    inputs.property 'version', modVersion
-    filesMatching('mcmod.info') {
-        expand(version: modVersion, mcversion: '1.12.2')
-    }
+compileJava {
+    sourceCompatibility = targetCompatibility = JavaVersion.VERSION_25
+    // Variant mods contain duplicate class names. Put the API supersets first on the compiler
+    // classpath so javac sees IC2 Experimental and Ice & Fire RotN rather than their base variants.
+    classpath = files(
+            configurations.ic2ExperimentalCompileOnly,
+            configurations.iceAndFireRotnCompileOnly) + classpath
 }
 
 jar {
-    manifest {
-        attributes(
-                'FMLCorePlugin': 'com.cleanroommc.groovyscript.core.GroovyScriptCore',
-                'FMLCorePluginContainsFMLMod': true,
-                'ForceLoadAsMod': true
-        )
+    archiveClassifier = 'dev'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    finalizedBy(tasks.named(remapTaskName).get())
+}
+
+if (!enable_shadow.toBoolean()) {
+    shadowJar.enabled = false
+}
+
+shadowJar {
+    configurations = [project.configurations.shadow]
+    archiveClassifier = 'shadow'
+}
+
+compileTestJava {
+    sourceCompatibility = targetCompatibility = JavaVersion.VERSION_25
+}
+
+test {
+    useJUnitPlatform()
+    javaLauncher.set(javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(25)
+    })
+    if (show_testing_output.toBoolean()) {
+        testLogging {
+            showStandardStreams = true
+        }
     }
 }
 
-// reobfJar reads the uber jar so the shaded libraries end up in the release jar
-tasks.named('reobfJar') {
-    inputJar = tasks.named('shadowJar').flatMap { it.archiveFile }
-}
-
-tasks.named('shadowJar') {
-    archiveClassifier = 'uberdev'
-    configurations = [project.configurations.shade]
-    // RFG adds the generated Tags class to jar only
-    from sourceSets.injectedTags.output
-    // FML's ASM can't read classgraph's Java 9 module-info, the rest is unneeded metadata from shaded libraries
-    exclude 'META-INF/versions/**', 'META-INF/maven/**', 'about*.html'
-    addMultiReleaseAttribute = false
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
 }
 
 idea {
@@ -175,22 +306,22 @@ idea {
     project {
         settings {
             runConfigurations {
-                '1. Run Client'(Gradle) {
+                '1. Build'(Gradle) {
+                    taskNames = ['build']
+                }
+                '2. Run Client'(Gradle) {
                     taskNames = ['runClient']
                 }
-                '2. Run Server'(Gradle) {
+                '3. Run Server'(Gradle) {
                     taskNames = ['runServer']
-                }
-                '3. Run Obfuscated Client'(Gradle) {
-                    taskNames = ['runObfClient']
-                }
-                '4. Run Obfuscated Server'(Gradle) {
-                    taskNames = ['runObfServer']
                 }
             }
             taskTriggers {
-                afterSync 'injectTags'
+                beforeSync tasks.named('genSources')
             }
         }
     }
 }
+
+apply from: 'gradle/scripts/publishing.gradle'
+apply from: 'gradle/scripts/extra.gradle'

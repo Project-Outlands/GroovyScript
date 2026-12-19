@@ -18,6 +18,7 @@ import org.codehaus.groovy.runtime.HandleMetaClass;
 import org.codehaus.groovy.runtime.metaclass.*;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -29,6 +30,18 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 public class ExpansionHelper {
+
+    private static final Constructor<MixinInMetaClass> MIXIN_IN_META_CLASS_CONSTRUCTOR = createMixinInMetaClassConstructor();
+
+    private static Constructor<MixinInMetaClass> createMixinInMetaClassConstructor() {
+        try {
+            var constructor = MixinInMetaClass.class.getDeclaredConstructor(ExpandoMetaClass.class, CachedClass.class);
+            constructor.setAccessible(true);
+            return constructor;
+        } catch (ReflectiveOperationException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
 
     public static ExpandoMetaClass getExpandoClass(Class<?> clazz) {
         return getExpandoClass(GroovySystem.getMetaClassRegistry().getMetaClass(clazz));
@@ -53,7 +66,11 @@ public class ExpansionHelper {
     }
 
     public static MixinInMetaClass getMixinMetaClass(Class<?> clazz, ExpandoMetaClass emc) {
-        return new MixinInMetaClass(emc, ReflectionCache.getCachedClass(clazz));
+        try {
+            return MIXIN_IN_META_CLASS_CONSTRUCTOR.newInstance(emc, ReflectionCache.getCachedClass(clazz));
+        } catch (ReflectiveOperationException e) {
+            throw new GroovyRuntimeException("Could not create Groovy mixin metaclass for " + clazz.getName(), e);
+        }
     }
 
     public static MixinInMetaClass getMixinMetaClass(MetaClass metaClass, ExpandoMetaClass emc) {

@@ -1,0 +1,36 @@
+/*
+ * GroovyScript dependencies for the Outlands MDK.
+ *
+ * Mods use modCompileOnly/modRuntimeOnly so Unimined can remap them to the development namespace.
+ * Bundled libraries use contained(...) so the loader can extract and expose them at runtime.
+ */
+
+dependencies {
+    runtimeOnly contained('com.cleanroommc:strip-latest-forge-requirements:1.0')
+    runtimeOnly contained('com.cleanroommc:osxnarratorblocker:1.0')
+
+    implementation contained("org.apache.groovy:groovy:${project.groovy_version}")
+    implementation contained('io.github.classgraph:classgraph:4.8.165')
+
+    implementation('org.eclipse.lsp4j:org.eclipse.lsp4j:0.20.1') {
+        exclude group: 'com.google.guava', module: 'guava'
+        exclude group: 'com.google.code.gson', module: 'gson'
+    }
+    contained('org.eclipse.lsp4j:org.eclipse.lsp4j:0.20.1')
+    implementation('org.eclipse.lsp4j:org.eclipse.lsp4j.jsonrpc:0.20.1') {
+        exclude group: 'com.google.guava', module: 'guava'
+        exclude group: 'com.google.code.gson', module: 'gson'
+    }
+    contained('org.eclipse.lsp4j:org.eclipse.lsp4j.jsonrpc:0.20.1')
+
+    // Compile against JEI's API, run with HadEnoughItems.
+    modCompileOnly 'mezz.jei:jei_1.12.2:4.16.1.302'
+    modRuntimeOnly 'mezz:jei:4.36.1'
+    modRuntimeOnly 'curse.maven:top-245211:2667280' // TOP 1.4.28
+
+    // CodeChickenLib pulls in JEI, which would clash with HadEnoughItems at runtime.
+    modImplementation('codechicken:codechickenlib:3.2.3.358') {
+        exclude group: 'mezz.jei'
+    }
+
+}

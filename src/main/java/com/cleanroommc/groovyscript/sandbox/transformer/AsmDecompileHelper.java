@@ -10,7 +10,6 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.launchwrapper.IClassTransformer;
 import net.minecraft.launchwrapper.Launch;
-import net.minecraftforge.fml.common.asm.ASMTransformerWrapper;
 import net.minecraftforge.fml.common.asm.transformers.SideTransformer;
 import net.minecraftforge.fml.common.asm.transformers.deobf.FMLDeobfuscatingRemapper;
 import net.minecraftforge.fml.relauncher.FMLLaunchHandler;
@@ -115,7 +114,7 @@ public class AsmDecompileHelper {
                 // groovy tries to load classes from imports, some of those are client only classes
                 // so with this cursed thing we check if it was removed by SideTransformer, which very likely means the class is loaded on the wrong side
                 // we add that class to a set, for a mixin to check
-                if (transformer instanceof SideTransformer || (transformer instanceof ASMTransformerWrapper.TransformerWrapper wrapper && wrapper.toString().contains("net.minecraftforge.fml.common.asm.transformers.SideTransformer"))) {
+                if (transformer instanceof SideTransformer) {
                     removedSidedClasses.add(className);
                 } else {
                     GroovyLog.get().error("Failed to apply transformer {} to class {}", transformer, className);

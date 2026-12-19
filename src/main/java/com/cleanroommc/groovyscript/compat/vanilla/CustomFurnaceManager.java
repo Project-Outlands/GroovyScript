@@ -9,7 +9,6 @@ import com.cleanroommc.groovyscript.api.GroovyBlacklist;
 import com.cleanroommc.groovyscript.api.IIngredient;
 import com.cleanroommc.groovyscript.helper.ingredient.IngredientHelper;
 import com.cleanroommc.groovyscript.helper.ingredient.itemstack.ItemStack2IntProxyMap;
-import com.github.bsideup.jabel.Desugar;
 import net.minecraft.init.Blocks;
 import net.minecraft.init.Items;
 import net.minecraft.item.Item;
@@ -55,7 +54,6 @@ public class CustomFurnaceManager {
      * @param smelted an IIngredient that is checked against the item being smelted
      * @param fuel    an IIngredient that is checked against the fuel item, and if it passes uses {@link IIngredient#applyTransform(ItemStack)} to convert the fuel item.
      */
-    @Desugar
     public record FuelConversionRecipe(IIngredient smelted, IIngredient fuel) {
 
     }

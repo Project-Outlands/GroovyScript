@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - master
+      - 'port/**'
       - 'develop/**'
     paths-ignore:
       - 'LICENSE'
@@ -19,4 +20,19 @@ permissions:
 
 jobs:
   build:
-    uses: CleanroomMC/Conventions/.github/workflows/build.yml@1.4.5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+      - name: Build
+        run: ./gradlew build
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          path: build/libs
