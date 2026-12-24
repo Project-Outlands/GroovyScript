@@ -5,6 +5,9 @@
 
 package com.cleanroommc.groovyscript.core.mixin;
 
+import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.NonNullList;
 import net.minecraftforge.oredict.OreDictionary;
@@ -12,7 +15,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
 import java.util.List;
-import java.util.Map;
 
 @Mixin(value = OreDictionary.class, remap = false)
 public interface OreDictionaryAccessor {
@@ -23,7 +25,7 @@ public interface OreDictionaryAccessor {
     }
 
     @Accessor
-    static Map<String, Integer> getNameToId() {
+    static Object2IntOpenHashMap<String> getNameToId() {
         throw new AssertionError();
     }
 
@@ -38,7 +40,7 @@ public interface OreDictionaryAccessor {
     }
 
     @Accessor
-    static Map<Integer, List<Integer>> getStackToId() {
+    static Int2ObjectOpenHashMap<IntList> getStackToId() {
         throw new AssertionError();
     }
 }

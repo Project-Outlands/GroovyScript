@@ -47,6 +47,17 @@ configurations {
             ic2ClassicCompileOnly,
             iceAndFireRotnCompileOnly,
             iceAndFireNormalCompileOnly)
+
+    testCompileOnly.extendsFrom compileOnly
+    testRuntimeOnly.extendsFrom runtimeOnly
+
+    runtimeClasspath {
+        // Outlands already provides the MixinBooter API and Mixin itself. The transitive MixinBooter 9.1 jar
+        // bundles an older Mixin copy which shadows the loader's service on the development classpath.
+        exclude group: 'zone.rong', module: 'mixinbooter'
+        // This helper's FMLModContainer mixin is applied after the target has already loaded under Outlands.
+        exclude group: 'com.cleanroommc', module: 'strip-latest-forge-requirements'
+    }
 }
 
 // Repository content is configured before Unimined evaluates Minecraft: exclusiveContent mutates
@@ -100,6 +111,10 @@ repositories {
     }
     // CurseMaven is primary. Cleanroom's mirror is a fallback for projects that disable
     // third-party downloads on CurseForge.
+    maven {
+        name = 'Outlands'
+        url = 'https://maven.outlands.top/releases/'
+    }
     maven {
         name = 'CurseMaven'
         url = 'https://cursemaven.com'
@@ -157,7 +172,7 @@ unimined.minecraft {
                 alsoMod coremod_includes_mod.toBoolean()
             }
         }
-        loader '0.13.2'
+        loader '0.14.1'
         runs.all {
             // In a development run the mod is a directory, so mcmod.info is not read. Register every
             // GroovyScript mixin config explicitly, exactly as the production jar declaration would.
@@ -281,10 +296,12 @@ shadowJar {
 
 compileTestJava {
     sourceCompatibility = targetCompatibility = JavaVersion.VERSION_25
+    classpath = sourceSets.main.compileClasspath + classpath
 }
 
 test {
     useJUnitPlatform()
+    classpath = sourceSets.main.runtimeClasspath + classpath
     javaLauncher.set(javaToolchains.launcherFor {
         languageVersion = JavaLanguageVersion.of(25)
     })

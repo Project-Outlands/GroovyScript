@@ -6,7 +6,6 @@
 package com.cleanroommc.groovyscript.core.visitors;
 
 import org.objectweb.asm.ClassVisitor;
-import org.objectweb.asm.Handle;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
@@ -23,22 +22,9 @@ public class CachedClassConstructorsVisitor extends ClassVisitor implements Opco
     @Override
     public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
         MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions);
-        if (name.equals(METHOD_NAME)) {
-            return new InitConstructorVisitor(mv);
+        if (name.equals(METHOD_NAME) && desc.equals("()[Lorg/codehaus/groovy/reflection/CachedConstructor;")) {
+            return CachedClassHookVisitor.replace(mv, CLASS_NAME_2 + "$2", "makeConstructorsHook", "[Lorg/codehaus/groovy/reflection/CachedConstructor;");
         }
         return mv;
-    }
-
-    public static class InitConstructorVisitor extends MethodVisitor {
-
-        public InitConstructorVisitor(MethodVisitor mv) {
-            super(ASM5, mv);
-        }
-
-        @Override
-        public void visitInvokeDynamicInsn(String name, String desc, Handle bsm, Object... bsmArgs) {
-            mv.visitFieldInsn(GETFIELD, CLASS_NAME_2 + "$2", "this$0", "L" + CLASS_NAME_2 + ";");
-            mv.visitMethodInsn(INVOKESTATIC, "com/cleanroommc/groovyscript/sandbox/transformer/GroovyCodeFactory", "makeConstructorsHook", "(L" + CLASS_NAME_2 + ";)Ljava/security/PrivilegedAction;", false);
-        }
     }
 }

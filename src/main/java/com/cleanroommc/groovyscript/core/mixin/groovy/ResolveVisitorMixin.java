@@ -20,7 +20,9 @@ import org.spongepowered.asm.mixin.injection.At;
 import java.lang.reflect.Modifier;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 
 @Mixin(value = ResolveVisitor.class, remap = false)
 public abstract class ResolveVisitorMixin extends ClassCodeExpressionTransformer {
@@ -38,7 +40,7 @@ public abstract class ResolveVisitorMixin extends ClassCodeExpressionTransformer
     private Map<GenericsType.GenericsTypeName, GenericsType> genericParameterNames;
 
     @Shadow
-    protected abstract void resolveGenericsHeader(GenericsType[] types);
+    protected abstract void resolveGenericsHeader(GenericsType[] types, AnnotatedNode declaration);
 
     @Shadow
     int phase;
@@ -53,116 +55,124 @@ public abstract class ResolveVisitorMixin extends ClassCodeExpressionTransformer
     protected abstract void checkCyclicInheritance(ClassNode node, ClassNode type);
 
     @Shadow
-    protected abstract void checkGenericsCyclicInheritance(GenericsType[] genericsTypes);
-
-    @Shadow
     private SourceUnit source;
 
     /**
-     * @author brachy
+     * @author brachy84
      * @reason groovy tries to find client only classes from imports even on server
      */
     @Overwrite
     public void visitClass(ClassNode node) {
         ClassNode oldNode = currentClass;
         currentClass = node;
-
-        ModuleNode module = node.getModule();
-        if (!module.hasImportsResolved()) {
-            for (ImportNode importNode : module.getImports()) {
-                currentImport = importNode;
-                ClassNode type = importNode.getType();
-                if (resolve(type, false, false, true)) {
-                    currentImport = null;
-                    continue;
-                }
-                currentImport = null;
-                // Mixin: added check
-                if (!AsmDecompileHelper.removedSidedClasses.contains(type.getName())) {
-                    addError("unable to resolve class " + type.getName(), type);
-                }
-            }
-            for (ImportNode importNode : module.getStarImports()) {
-                if (importNode.getLineNumber() > 0) {
+        Map<GenericsType.GenericsTypeName, GenericsType> outerNames = null;
+        try {
+            ModuleNode module = node.getModule();
+            if (!module.hasImportsResolved()) {
+                for (ImportNode importNode : module.getImports()) {
                     currentImport = importNode;
-                    String importName = importNode.getPackageName();
-                    importName = importName.substring(0, importName.length() - 1);
-                    ClassNode type = ClassHelper.makeWithoutCaching(importName);
-                    if (resolve(type, false, false, true)) {
-                        importNode.setType(type);
-                    }
-                    currentImport = null;
-                }
-            }
-            for (ImportNode importNode : module.getStaticImports().values()) {
-                ClassNode type = importNode.getType();
-                if (!resolve(type, true, true, true)) {
-                    // Mixin: added check
-                    if (!AsmDecompileHelper.removedSidedClasses.contains(type.getName())) {
-                        addError("unable to resolve class " + type.getName(), type);
-                    }
-                }
-            }
-            for (ImportNode importNode : module.getStaticStarImports().values()) {
-                ClassNode type = importNode.getType();
-                if (!resolve(type, true, true, true)) {
-                    // Mixin: added check
-                    if (!AsmDecompileHelper.removedSidedClasses.contains(type.getName())) {
-                        addError("unable to resolve class " + type.getName(), type);
-                    }
-                }
-            }
-
-            module.setImportsResolved(true);
-        }
-
-        //
-
-        if (!(node instanceof InnerClassNode) || Modifier.isStatic(node.getModifiers())) {
-            genericParameterNames = new HashMap<>();
-        }
-        resolveGenericsHeader(node.getGenericsTypes());
-        switch (phase) { // GROOVY-9866, GROOVY-10466
-            case 0:
-            case 1:
-                ClassNode sn = node.getUnresolvedSuperClass();
-                if (sn != null) {
-                    resolveOrFail(sn, "", node, true);
-                }
-                for (ClassNode in : node.getInterfaces()) {
-                    resolveOrFail(in, "", node, true);
-                }
-
-                if (sn != null) checkCyclicInheritance(node, sn);
-                for (ClassNode in : node.getInterfaces()) {
-                    checkCyclicInheritance(node, in);
-                }
-                checkGenericsCyclicInheritance(node.getGenericsTypes());
-            case 2:
-                // VariableScopeVisitor visits anon. inner class body inline, so resolve now
-                for (Iterator<InnerClassNode> it = node.getInnerClasses(); it.hasNext();) {
-                    InnerClassNode cn = it.next();
-                    if (cn.isAnonymous()) {
-                        MethodNode enclosingMethod = cn.getEnclosingMethod();
-                        if (enclosingMethod != null) {
-                            resolveGenericsHeader(enclosingMethod.getGenericsTypes()); // GROOVY-6977
+                    try {
+                        ClassNode type = importNode.getType();
+                        if (!resolve(type, false, false, true)
+                                && !AsmDecompileHelper.removedSidedClasses.contains(type.getName())) {
+                            addError("unable to resolve class " + type.getName(), type);
                         }
-                        resolveOrFail(cn.getUnresolvedSuperClass(false), cn); // GROOVY-9642
+                    } finally {
+                        currentImport = null;
                     }
                 }
-                if (phase == 1) break; // resolve other class headers before members, et al.
+                for (ImportNode importNode : module.getStarImports()) {
+                    if (importNode.getLineNumber() > 0) {
+                        currentImport = importNode;
+                        try {
+                            String importName = importNode.getPackageName();
+                            importName = importName.substring(0, importName.length() - 1);
+                            ClassNode type = ClassHelper.makeWithoutCaching(importName);
+                            if (resolve(type, false, false, true)) {
+                                importNode.setType(type);
+                            }
+                        } finally {
+                            currentImport = null;
+                        }
+                    }
+                }
+                for (ImportNode importNode : module.getStaticImports().values()) {
+                    ClassNode type = importNode.getType();
+                    if (!resolve(type, true, true, true)
+                            && !AsmDecompileHelper.removedSidedClasses.contains(type.getName())) {
+                        addError("unable to resolve class " + type.getName(), type);
+                    }
+                }
+                for (ImportNode importNode : module.getStaticStarImports().values()) {
+                    ClassNode type = importNode.getType();
+                    if (!resolve(type, true, true, true)
+                            && !AsmDecompileHelper.removedSidedClasses.contains(type.getName())) {
+                        addError("unable to resolve class " + type.getName(), type);
+                    }
+                }
 
-                // initialize scopes/variables now that imports and super types are resolved
-                new VariableScopeVisitor(source).visitClass(node);
+                module.setImportsResolved(true);
+            }
 
-                visitPackage(node.getPackage());
-                visitImports(node.getModule());
+            if (phase < 2) node.putNodeMetaData(AnnotationNode[].class, new LinkedHashSet<>());
 
-                node.visitContents(this);
-                visitObjectInitializerStatements(node);
-                visitAnnotations(node); // GROOVY-10750, GROOVY-11206
+            if (node instanceof InnerClassNode) {
+                outerNames = genericParameterNames;
+                genericParameterNames = new HashMap<>();
+                if (!Modifier.isStatic(node.getModifiers())) {
+                    genericParameterNames.putAll(outerNames);
+                }
+            } else {
+                genericParameterNames.clear();
+            }
+            resolveGenericsHeader(node.getGenericsTypes(), node);
+            switch (phase) { // GROOVY-9866, GROOVY-10466
+                case 0:
+                case 1:
+                    ClassNode sn = node.getUnresolvedSuperClass();
+                    if (sn != null) {
+                        resolveOrFail(sn, "", node, true);
+                    }
+                    for (ClassNode in : node.getInterfaces()) {
+                        resolveOrFail(in, "", node, true);
+                    }
+
+                    if (sn != null) checkCyclicInheritance(node, sn);
+                    for (ClassNode in : node.getInterfaces()) {
+                        checkCyclicInheritance(node, in);
+                    }
+                case 2:
+                    // VariableScopeVisitor visits anon. inner class body inline, so resolve now
+                    for (Iterator<InnerClassNode> it = node.getInnerClasses(); it.hasNext(); ) {
+                        InnerClassNode cn = it.next();
+                        if (cn.isAnonymous()) {
+                            MethodNode enclosingMethod = cn.getEnclosingMethod();
+                            if (enclosingMethod != null) {
+                                resolveGenericsHeader(enclosingMethod.getGenericsTypes(), enclosingMethod); // GROOVY-6977
+                            }
+                            resolveOrFail(cn.getUnresolvedSuperClass(false), cn); // GROOVY-9642
+                        }
+                    }
+                    if (phase == 1) break;
+
+                    new VariableScopeVisitor(source).visitClass(node);
+
+                    visitPackage(node.getPackage());
+                    visitImports(node.getModule());
+                    visitAnnotations(node);
+
+                    @SuppressWarnings("unchecked")
+                    Set<AnnotationNode> headerAnnotations =
+                            (Set<AnnotationNode>) node.putNodeMetaData(AnnotationNode[].class, null);
+
+                    node.visitContents(this);
+                    visitObjectInitializerStatements(node);
+                    headerAnnotations.forEach(this::visitAnnotation);
+            }
+        } finally {
+            if (outerNames != null) genericParameterNames = outerNames;
+            currentClass = oldNode;
         }
-        currentClass = oldNode;
     }
 
     @WrapOperation(method = "transformVariableExpression", at = @At(value = "INVOKE", target = "Lorg/codehaus/groovy/control/ResolveVisitor;resolve(Lorg/codehaus/groovy/ast/ClassNode;)Z"))

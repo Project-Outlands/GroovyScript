@@ -28,14 +28,6 @@ import java.util.Map;
 public abstract class MetaClassImplMixin {
 
     @Shadow
-    protected abstract Object doInvokeMethod(Class<?> sender,
-                                             Object object,
-                                             String methodName,
-                                             Object[] originalArguments,
-                                             boolean isCallToSuper,
-                                             boolean fromInsideClass);
-
-    @Shadow
     protected abstract Object invokeMissingMethod(Object instance,
                                                   String methodName,
                                                   Object[] arguments,
@@ -91,19 +83,16 @@ public abstract class MetaClassImplMixin {
         }
     }
 
-    @Inject(
-            method = "invokeMethod(Ljava/lang/Class;Ljava/lang/Object;Ljava/lang/String;[Ljava/lang/Object;ZZ)Ljava/lang/Object;",
-            at = @At("HEAD"),
-            cancellable = true)
-    public void invokeMethod(Class<?> sender,
-                             Object object,
-                             String methodName,
-                             Object[] arguments,
-                             boolean isCallToSuper,
-                             boolean fromInsideClass,
-                             CallbackInfoReturnable<Object> cir) {
+    @WrapMethod(method = "invokeMethod(Ljava/lang/Class;Ljava/lang/Object;Ljava/lang/String;[Ljava/lang/Object;ZZ)Ljava/lang/Object;")
+    private Object invokeMethod(Class<?> sender,
+                                Object object,
+                                String methodName,
+                                Object[] arguments,
+                                boolean isCallToSuper,
+                                boolean fromInsideClass,
+                                Operation<Object> original) {
         try {
-            cir.setReturnValue(doInvokeMethod(sender, object, methodName, arguments, isCallToSuper, fromInsideClass));
+            return original.call(sender, object, methodName, arguments, isCallToSuper, fromInsideClass);
         } catch (MissingMethodException mme) {
             throw new GroovyRuntimeException(mme);
         }
@@ -121,7 +110,8 @@ public abstract class MetaClassImplMixin {
      * @reason class scripts being unable to use bindings and this method calling closures improperly
      */
     @Overwrite
-    private Object invokePropertyOrMissing(Object object,
+    private Object invokePropertyOrMissing(Class<?> sender,
+                                           Object object,
                                            String methodName,
                                            Object[] originalArguments,
                                            boolean fromInsideClass,

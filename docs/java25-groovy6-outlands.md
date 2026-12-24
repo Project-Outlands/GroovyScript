@@ -253,6 +253,8 @@ int              scan(String pathPrefix, boolean classesOnly, EntrySink sink);
 
 ### 5.5 GRS 侧消费层
 
+> 详细的 ClassGraph 移除、运行时补全导出、注册表缓存、图标导出与编辑器插件兼容方案见 [`classgraph-removal-lsp-plan.md`](./classgraph-removal-lsp-plan.md)。
+
 引入窄接口，in-game 与独立进程共用：
 
 ```java

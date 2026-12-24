@@ -12,6 +12,7 @@ import net.minecraftforge.fml.relauncher.IFMLLoadingPlugin;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
+import top.outlands.foundation.boot.ActualClassLoader;
 
 import java.io.File;
 import java.util.Map;
@@ -20,6 +21,15 @@ import java.util.Map;
 @IFMLLoadingPlugin.SortingIndex(Integer.MIN_VALUE + 10)
 @IFMLLoadingPlugin.MCVersion(ForgeVersion.mcVersion)
 public class GroovyScriptCore implements IFMLLoadingPlugin {
+
+    static {
+        ActualClassLoader.classLoaderInclusions.add("groovy.");
+        ActualClassLoader.classLoaderInclusions.add("org.codehaus.groovy.");
+        ActualClassLoader.classLoaderInclusions.add("org.apache.groovy.");
+        ActualClassLoader.classLoaderInclusions.add("groovyjarjarasm.");
+        ActualClassLoader.classLoaderInclusions.add("groovyjarjarantlr4.");
+        ActualClassLoader.classLoaderInclusions.add("groovyjarjarpicocli.");
+    }
 
     public static final Logger LOG = LogManager.getLogger("GroovyScript-Core");
     public static File source;

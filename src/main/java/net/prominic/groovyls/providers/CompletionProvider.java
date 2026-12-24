@@ -26,11 +26,10 @@ import com.cleanroommc.groovyscript.server.Completions;
 import groovy.lang.Closure;
 import groovy.lang.DelegatesTo;
 import groovy.lang.Script;
-import io.github.classgraph.ClassInfo;
-import io.github.classgraph.FieldInfo;
-import io.github.classgraph.MethodInfo;
-import io.github.classgraph.MethodParameterInfo;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import net.prominic.groovyls.classindex.ClassHeader;
+import net.prominic.groovyls.classindex.ClassSourceUtils;
+import net.prominic.groovyls.classindex.Member;
 import net.prominic.groovyls.compiler.ast.ASTContext;
 import net.prominic.groovyls.compiler.util.GroovyASTUtils;
 import net.prominic.groovyls.compiler.util.GroovyReflectionUtils;
@@ -43,6 +42,8 @@ import org.codehaus.groovy.ast.stmt.Statement;
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.jetbrains.annotations.NotNull;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 
 import java.net.URI;
 import java.util.*;
@@ -257,29 +258,38 @@ public class CompletionProvider extends DocProvider {
         });
 
         // scan packages
-        items.addAll(astContext.getLanguageServerContext().getScanResult().getPackageInfo(), p -> {
-            String packageName = p.getName();
+        items.addAll(astContext.getLanguageServerContext().getClassSource().packages(), packageName -> {
             if (!packageName.startsWith(importText)) return null;
-            CompletionItem item = CompletionItemFactory.createCompletion(CompletionItemKind.Module, p.getName());
-            item.setTextEdit(Either.forLeft(new TextEdit(importRange, p.getName())));
+            CompletionItem item = CompletionItemFactory.createCompletion(CompletionItemKind.Module, packageName);
+            item.setTextEdit(Either.forLeft(new TextEdit(importRange, packageName)));
             return item;
         });
 
-        // scan all classes
-        items.addAll(astContext.getLanguageServerContext().getScanResult().getAllClasses(), c -> {
-            String packageName = c.getPackageName();
-            if (packageName == null || packageName.isEmpty() || packageName.equals(enclosingPackageName)) {
+        // scan classes by both fully-qualified and simple-name prefix
+        Map<String, ClassHeader> importClasses = new LinkedHashMap<>();
+        for (ClassHeader header : astContext.getLanguageServerContext().getClassSource()
+                .classesWithPrefix(ClassSourceUtils.toInternalName(importText))) {
+            importClasses.putIfAbsent(header.internalName(), header);
+        }
+        for (ClassHeader header : astContext.getLanguageServerContext().getClassSource()
+                .classesBySimpleNamePrefix(importText)) {
+            importClasses.putIfAbsent(header.internalName(), header);
+        }
+        items.addAll(importClasses.values(), header -> {
+            String packageName = header.packageName();
+            if (packageName.isEmpty() || packageName.equals(enclosingPackageName)) {
                 return null;
             }
-            String className = c.getName();
-            String classNameWithoutPackage = c.getSimpleName();
+            String className = header.className();
+            String classNameWithoutPackage = header.simpleName();
             if (!className.startsWith(importText) && !classNameWithoutPackage.startsWith(importText)) {
                 return null;
             }
-            CompletionItem item = CompletionItemFactory.createCompletion(classInfoToCompletionItemKind(c), c.getName());
-            item.setTextEdit(Either.forLeft(new TextEdit(importRange, c.getName())));
-            if (c.getSimpleName().startsWith(importText)) {
-                item.setSortText(c.getSimpleName());
+            CompletionItem item = CompletionItemFactory.createCompletion(
+                    classInfoToCompletionItemKind(header), className);
+            item.setTextEdit(Either.forLeft(new TextEdit(importRange, className)));
+            if (classNameWithoutPackage.startsWith(importText)) {
+                item.setSortText(classNameWithoutPackage);
             }
             return item;
         });
@@ -436,35 +446,40 @@ public class CompletionProvider extends DocProvider {
         builder.append(">");
     }
 
-    public static String getDescriptor(MethodInfo node, boolean includeName, boolean includeReturn, boolean display) {
+    public static String getDescriptor(Member member, boolean includeName, boolean includeReturn, boolean display) {
         StringBuilder builder = new StringBuilder();
-        if (includeName) builder.append(node.getName());
+        if (includeName) builder.append(member.name());
         builder.append("(");
-        var parameters = node.getParameterInfo();
+        Type[] parameters = Type.getArgumentTypes(member.descriptor());
         for (int i = 0; i < parameters.length; i++) {
             boolean last = i == parameters.length - 1;
-            appendParameter(parameters[i], builder, display, last);
+            appendParameter(parameters[i], builder, display, last && (member.access() & Opcodes.ACC_VARARGS) != 0);
             if (!last) builder.append(", ");
         }
         builder.append(")");
         if (!includeReturn) return builder.toString();
-        var ret = display
-                ? node.getTypeSignatureOrTypeDescriptor().getResultType().toStringWithSimpleNames()
-                : node.getTypeDescriptor().getResultType().toString();
-        if (!ret.equals("void")) {
+        Type returnType = Type.getReturnType(member.descriptor());
+        String result = display ? simpleTypeName(returnType) : returnType.getClassName();
+        if (!result.equals("void")) {
             if (display) builder.append(" -> ");
-            builder.append(ret);
+            builder.append(result);
         }
         return builder.toString();
     }
 
-    public static StringBuilder appendParameter(MethodParameterInfo param, StringBuilder builder, boolean display, boolean maybeVarargs) {
-        builder.append(
-                display ? param.getTypeSignatureOrTypeDescriptor().toStringWithSimpleNames() : param.getTypeDescriptor().toString()); // don't use generic types
-        if (maybeVarargs && builder.charAt(builder.length() - 1) == ']' && builder.charAt(builder.length() - 2) == '[') {
+    public static StringBuilder appendParameter(Type parameter, StringBuilder builder, boolean display, boolean maybeVarargs) {
+        String text = display ? simpleTypeName(parameter) : parameter.getClassName();
+        builder.append(text);
+        if (maybeVarargs && text.endsWith("[]")) {
             builder.delete(builder.length() - 2, builder.length()).append("...");
         }
         return builder;
+    }
+
+    private static String simpleTypeName(Type type) {
+        String name = type.getClassName();
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? name : name.substring(dot + 1).replace('$', '.');
     }
 
     private static @NotNull CompletionItemLabelDetails getMethodNodeDetails(MethodNode method) {
@@ -473,9 +488,9 @@ public class CompletionProvider extends DocProvider {
         return details;
     }
 
-    private static @NotNull CompletionItemLabelDetails getMethodInfoDetails(MethodInfo methodInfo) {
+    private static @NotNull CompletionItemLabelDetails getMethodDetails(Member member) {
         var details = new CompletionItemLabelDetails();
-        details.setDetail(getDescriptor(methodInfo, false, true, true));
+        details.setDetail(getDescriptor(member, false, true, true));
         return details;
     }
 
@@ -523,22 +538,22 @@ public class CompletionProvider extends DocProvider {
         items.addAll(enclosingModule.getStaticStarImports().values(), in -> {
             String name = in.getClassName();
             if (name == null) return null;
-            // TODO use meta class?
-            ClassInfo info = astContext.getLanguageServerContext().getScanResult().getClassInfo(name);
-            if (info == null) return null;
-            for (MethodInfo m : info.getMethodInfo()) {
-                String desc = getDescriptor(m, true, false, false);
-                if (!m.isStatic() || !m.isPublic() || !desc.toLowerCase(Locale.ENGLISH).contains(memberNamePrefix) || existingNames.contains(desc)) continue;
+            String internalName = ClassSourceUtils.toInternalName(name);
+            for (Member member : astContext.getLanguageServerContext().getClassSource().membersOf(internalName)) {
+                if (!member.method() || !member.isStatic() || !member.isPublic()) continue;
+                String desc = getDescriptor(member, true, false, false);
+                if (!desc.toLowerCase(Locale.ENGLISH).contains(memberNamePrefix) || existingNames.contains(desc)) continue;
                 existingNames.add(desc);
-                if (GroovyReflectionUtils.resolveMethodFromMethodInfo(m, astContext) == null) continue;
-                var item = CompletionItemFactory.createCompletion(CompletionItemKind.Method, m.getName());
-                item.setLabelDetails(getMethodInfoDetails(m));
+                if (GroovyReflectionUtils.resolveMethodFromMember(member, internalName, astContext) == null) continue;
+                var item = CompletionItemFactory.createCompletion(CompletionItemKind.Method, member.name());
+                item.setLabelDetails(getMethodDetails(member));
                 items.add(item);
             }
-            for (FieldInfo m : info.getFieldInfo()) {
-                if (!m.isStatic() || !m.getName().toLowerCase(Locale.ENGLISH).contains(memberNamePrefix) || existingNames.contains(m.getName())) continue;
-                existingNames.add(m.getName());
-                var item = CompletionItemFactory.createCompletion(CompletionItemKind.Field, m.getName());
+            for (Member member : astContext.getLanguageServerContext().getClassSource().membersOf(internalName)) {
+                if (member.method() || !member.isStatic() || !member.isPublic()) continue;
+                if (!member.name().toLowerCase(Locale.ENGLISH).contains(memberNamePrefix) || existingNames.contains(member.name())) continue;
+                existingNames.add(member.name());
+                var item = CompletionItemFactory.createCompletion(CompletionItemKind.Field, member.name());
                 items.add(item);
             }
             return null;
@@ -665,23 +680,22 @@ public class CompletionProvider extends DocProvider {
             return item;
         });
 
-        items.addAll(astContext.getLanguageServerContext().getScanResult().getAllClasses(), classInfo -> {
-            if (!includeEnums && classInfo.isEnum()) return null;
-            if (!includeInterfaces && classInfo.isInterface()) return null;
-            if (!includeClasses && (!classInfo.isInterface() && !classInfo.isEnum())) return null;
-            String className = classInfo.getName();
-            String classNameWithoutPackage = classInfo.getSimpleName();
+        items.addAll(astContext.getLanguageServerContext().getClassSource().classesBySimpleNamePrefix(namePrefix), header -> {
+            if (!includeEnums && header.isEnum()) return null;
+            if (!includeInterfaces && header.isInterface()) return null;
+            if (!includeClasses && (!header.isInterface() && !header.isEnum())) return null;
+            String className = header.className();
+            String classNameWithoutPackage = header.simpleName();
             if (!classNameWithoutPackage.startsWith(namePrefix) || existingNames.contains(className)) return null;
             existingNames.add(className);
-            String packageName = classInfo.getPackageName();
+            String packageName = header.packageName();
             CompletionItem item = CompletionItemFactory.createCompletion(
-                    classInfoToCompletionItemKind(classInfo),
-                    classInfo.getSimpleName());
+                    classInfoToCompletionItemKind(header), classNameWithoutPackage);
             item.setDetail(packageName);
             boolean hasImport = GroovyLSUtils.hasImport(enclosingModule, className);
             // sort imported classes higher
-            if (hasImport) item.setSortText("aa" + classInfo.getSimpleName());
-            if (packageName != null && !packageName.equals(enclosingPackageName) && !GroovyLSUtils.hasImport(enclosingModule, className)) {
+            if (hasImport) item.setSortText("aa" + classNameWithoutPackage);
+            if (!packageName.isEmpty() && !packageName.equals(enclosingPackageName) && !hasImport) {
                 List<TextEdit> additionalTextEdits = new ArrayList<>();
                 TextEdit addImportEdit = createAddImportTextEdit(className, addImportRange);
                 additionalTextEdits.add(addImportEdit);
@@ -701,7 +715,7 @@ public class CompletionProvider extends DocProvider {
         return "";
     }
 
-    private CompletionItemKind classInfoToCompletionItemKind(ClassInfo classInfo) {
+    private CompletionItemKind classInfoToCompletionItemKind(ClassHeader classInfo) {
         if (classInfo.isInterface()) {
             return CompletionItemKind.Interface;
         }
