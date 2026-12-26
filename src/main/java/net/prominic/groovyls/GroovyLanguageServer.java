@@ -53,7 +53,7 @@ public class GroovyLanguageServer<T extends GroovyServices> implements LanguageS
             groovyServices.setWorkspaceRoot(workspaceRoot);
         }
 
-        CompletionOptions completionOptions = new CompletionOptions(false, Arrays.asList(".", "'", "\""));
+        CompletionOptions completionOptions = new CompletionOptions(false, Arrays.asList(".", ":"));
         ServerCapabilities serverCapabilities = new ServerCapabilities();
         serverCapabilities.setCompletionProvider(completionOptions);
         serverCapabilities.setTextDocumentSync(TextDocumentSyncKind.Full);

@@ -31,6 +31,9 @@ class FilteringClassSourceTest {
         Map<String, ClassHeader> classes = new LinkedHashMap<>();
         classes.put("java/lang/Runtime", header("java/lang/Runtime", new ClassHeader.Annotation[0]));
         classes.put("java/lang/System", system);
+        classes.put("com/sun/security/Internal", header("com/sun/security/Internal", new ClassHeader.Annotation[0]));
+        classes.put("jdk/internal/Hidden", header("jdk/internal/Hidden", new ClassHeader.Annotation[0]));
+        classes.put("codechicken/lib/CodeChickenLib", header("codechicken/lib/CodeChickenLib", new ClassHeader.Annotation[0]));
         classes.put("example/Allowed", allowed);
         Map<String, List<Member>> members = new LinkedHashMap<>();
         members.put("java/lang/System", List.of(
@@ -43,7 +46,14 @@ class FilteringClassSourceTest {
         FilteringClassSource source = new FilteringClassSource(new MapSource(classes, members),
                 GroovySecurityManager.INSTANCE);
         assertNull(source.classInfo("java/lang/Runtime"));
+        assertNull(source.classInfo("com/sun/security/Internal"));
+        assertNull(source.classInfo("jdk/internal/Hidden"));
         assertTrue(source.allClasses().stream().noneMatch(header -> header.internalName().equals("java/lang/Runtime")));
+        assertTrue(source.packages().stream().noneMatch(packageName -> packageName.startsWith("com.sun.")));
+        assertTrue(source.packages().stream().noneMatch(packageName -> packageName.startsWith("jdk.")));
+        assertTrue(source.packages().contains("codechicken.lib"));
+        assertTrue(source.classesWithPrefix("codechicken/lib/CodeC").stream()
+                .anyMatch(header -> header.className().equals("codechicken.lib.CodeChickenLib")));
         assertTrue(source.membersOf("java/lang/System").stream().noneMatch(member -> member.name().equals("exit")));
         assertTrue(source.membersOf("java/lang/System").stream().anyMatch(member -> member.name().equals("currentTimeMillis")));
         assertFalse(source.membersOf("example/Allowed").stream().anyMatch(member -> member.name().equals("hidden")));

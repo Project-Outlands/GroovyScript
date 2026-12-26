@@ -35,6 +35,8 @@ import net.prominic.groovyls.compiler.util.GroovyASTUtils;
 import net.prominic.groovyls.compiler.util.GroovyReflectionUtils;
 import net.prominic.groovyls.util.CompletionItemFactory;
 import net.prominic.groovyls.util.GroovyLSUtils;
+import net.prominic.groovyls.util.Positions;
+import net.prominic.groovyls.util.Ranges;
 import org.codehaus.groovy.ast.*;
 import org.codehaus.groovy.ast.expr.*;
 import org.codehaus.groovy.ast.stmt.BlockStatement;
@@ -114,6 +116,8 @@ public class CompletionProvider extends DocProvider {
             "final "
     };
 
+    private static final int COMPLETION_LIMIT = 10_000;
+
     public CompletionProvider(URI doc, ASTContext astContext) {
         super(doc, astContext);
     }
@@ -125,7 +129,7 @@ public class CompletionProvider extends DocProvider {
     }
 
     public CompletionList provideCompletion(TextDocumentIdentifier textDocument, Position position, CompletionContext context) {
-        Completions items = new Completions(1000);
+        Completions items = new Completions(COMPLETION_LIMIT);
 
         ASTNode offsetNode = astContext.getVisitor().getNodeAtLineAndColumn(doc, position.getLine(), position.getCharacter());
         if (offsetNode == null || populateItemsFromNode(position, offsetNode, items)) {
@@ -145,6 +149,11 @@ public class CompletionProvider extends DocProvider {
     }
 
     private boolean populateItemsFromNode(Position position, ASTNode offsetNode, Completions items) {
+        ConstantExpression stringConstant = findStringConstantAtPosition(position);
+        if (stringConstant != null) {
+            return populateItemsFromConstantExpression(
+                    stringConstant, astContext.getVisitor().getParent(stringConstant), items);
+        }
         ASTNode parentNode = astContext.getVisitor().getParent(offsetNode);
         if (parentNode instanceof DeclarationExpression decl && decl.getLeftExpression() == offsetNode) return false; // dont complete definition names
         if (offsetNode instanceof PropertyExpression) {
@@ -175,6 +184,30 @@ public class CompletionProvider extends DocProvider {
             return populateItemsFromConstantExpression((ConstantExpression) offsetNode, parentNode, items);
         }
         return true;
+    }
+
+    private ConstantExpression findStringConstantAtPosition(Position position) {
+        for (ASTNode node : astContext.getVisitor().getNodes(doc)) {
+            if (!(node instanceof ConstantExpression constant) || constant.getType().getTypeClass() != String.class) {
+                continue;
+            }
+            Range range = GroovyLSUtils.astNodeToRange(constant);
+            if (range != null && Ranges.contains(range, position) && isStringLiteral(range)) {
+                return constant;
+            }
+        }
+        return null;
+    }
+
+    private boolean isStringLiteral(Range range) {
+        String source = astContext.getLanguageServerContext().getFileContentsTracker().getContents(doc);
+        int start = Positions.getOffset(source, range.getStart());
+        int end = Positions.getOffset(source, range.getEnd());
+        if (start < 0 || end <= start || start >= source.length()) {
+            return false;
+        }
+        char first = source.charAt(start);
+        return first == '\'' || first == '"';
     }
 
     private boolean populateItemsFromConstantExpression(ConstantExpression node, ASTNode parent, Completions items) {
@@ -217,7 +250,18 @@ public class CompletionProvider extends DocProvider {
     private void populateItemsFromPropertyExpression(PropertyExpression propExpr, Position position, Completions items) {
         Range propertyRange = GroovyLSUtils.astNodeToRange(propExpr.getProperty());
         if (propertyRange == null) return;
-        populateItemsFromExpression(propExpr.getObjectExpression(), items);
+        Expression objectExpression = propExpr.getObjectExpression();
+        ClassNode objectType = GroovyASTUtils.getTypeOfNode(objectExpression, astContext);
+        if (objectType != null && !ClassHelper.OBJECT_TYPE.equals(objectType)) {
+            populateItemsFromExpression(objectExpression, items);
+        }
+        Range expressionRange = GroovyLSUtils.astNodeToRange(propExpr);
+        if (expressionRange != null) {
+            String prefix = getMemberName(propExpr.getText(), expressionRange, position);
+            if (!prefix.isEmpty()) {
+                populatePackageAndQualifiedTypes(prefix, new ObjectOpenHashSet<>(), true, true, true, items);
+            }
+        }
     }
 
     private void populateItemsFromMethodCallExpression(MethodCallExpression methodCallExpr, Position position, Completions items) {
@@ -328,12 +372,21 @@ public class CompletionProvider extends DocProvider {
                                                       List<FieldNode> fields,
                                                       Set<String> existingNames,
                                                       Completions items) {
+        populateItemsFromPropertiesAndFields(properties, fields, existingNames, items, null);
+    }
+
+    private void populateItemsFromPropertiesAndFields(List<PropertyNode> properties,
+                                                      List<FieldNode> fields,
+                                                      Set<String> existingNames,
+                                                      Completions items,
+                                                      ClassNode preferredClass) {
         items.addAll(properties, p -> {
             String name = p.getName();
             if (!p.isPublic() || existingNames.contains(name)) return null;
             existingNames.add(name);
             if (p.getDeclaringClass().isDerivedFrom(ClassHelper.makeCached(Script.class)) && p.getName().equals("__$stMC")) return null;
             CompletionItem item = CompletionItemFactory.createCompletion(p, p.getName(), astContext);
+            applyDeclaringClassSort(item, p, preferredClass);
             if (!p.isDynamicTyped()) {
                 var details = new CompletionItemLabelDetails();
                 details.setDetail(" -> " + appendType(p.getType(), new StringBuilder(), true));
@@ -347,6 +400,7 @@ public class CompletionProvider extends DocProvider {
             existingNames.add(name);
             if (f.getDeclaringClass().isDerivedFrom(ClassHelper.makeCached(Script.class)) && f.getName().equals("__$stMC")) return null;
             CompletionItem item = CompletionItemFactory.createCompletion(f, f.getName(), astContext);
+            applyDeclaringClassSort(item, f, preferredClass);
             if (!f.isDynamicTyped()) {
                 var details = new CompletionItemLabelDetails();
                 details.setDetail(" -> " + appendType(f.getType(), new StringBuilder(), true));
@@ -357,6 +411,13 @@ public class CompletionProvider extends DocProvider {
     }
 
     private void populateItemsFromMethods(List<MethodNode> methods, Set<String> existingNames, Completions items) {
+        populateItemsFromMethods(methods, existingNames, items, null);
+    }
+
+    private void populateItemsFromMethods(List<MethodNode> methods,
+                                          Set<String> existingNames,
+                                          Completions items,
+                                          ClassNode preferredClass) {
         items.addAll(methods, method -> {
             String name = getDescriptor(method, true, false, false);
             if (!method.isPublic() || existingNames.contains(name)) return null;
@@ -369,9 +430,25 @@ public class CompletionProvider extends DocProvider {
             }
 
             CompletionItem item = CompletionItemFactory.createCompletion(method, method.getName(), astContext);
+            applyDeclaringClassSort(item, method, preferredClass);
             item.setLabelDetails(getMethodNodeDetails(method));
             return item;
         });
+    }
+
+    static void applyDeclaringClassSort(CompletionItem item, AnnotatedNode node, ClassNode preferredClass) {
+        if (preferredClass == null || !(node instanceof FieldNode) && !(node instanceof PropertyNode) && !(node instanceof MethodNode)) {
+            return;
+        }
+        ClassNode declaringClass = switch (node) {
+            case FieldNode field -> field.getDeclaringClass();
+            case PropertyNode property -> property.getDeclaringClass();
+            case MethodNode method -> method.getDeclaringClass();
+            default -> null;
+        };
+        if (declaringClass != null) {
+            item.setSortText((declaringClass.equals(preferredClass) ? "0" : "1") + item.getLabel());
+        }
     }
 
     public static String getDescriptor(MethodNode node, boolean includeName, boolean includeReturn, boolean display) {
@@ -502,10 +579,10 @@ public class CompletionProvider extends DocProvider {
         GroovyASTUtils.fillClassNode(classNode);
         List<PropertyNode> properties = GroovyASTUtils.getPropertiesForLeftSideOfPropertyExpression(classNode, leftSide, astContext);
         List<FieldNode> fields = GroovyASTUtils.getFieldsForLeftSideOfPropertyExpression(classNode, leftSide, astContext);
-        populateItemsFromPropertiesAndFields(properties, fields, existingNames, items);
+        populateItemsFromPropertiesAndFields(properties, fields, existingNames, items, classNode);
 
         List<MethodNode> methods = GroovyASTUtils.getMethodsForLeftSideOfPropertyExpression(classNode, leftSide, astContext);
-        populateItemsFromMethods(methods, existingNames, items);
+        populateItemsFromMethods(methods, existingNames, items, classNode);
     }
 
     private void populateItemsFromGlobalScope(String memberNamePrefix, Set<String> existingNames, Completions items) {
@@ -671,6 +748,7 @@ public class CompletionProvider extends DocProvider {
             String packageName = classNode.getPackageName();
             CompletionItem item = CompletionItemFactory.createCompletion(classNode, classNode.getNameWithoutPackage(), astContext);
             item.setDetail(packageName);
+            item.setSortText(classCompletionSortText(classNode.getNameWithoutPackage(), namePrefix, false));
             if (packageName != null && !packageName.equals(enclosingPackageName) && !GroovyLSUtils.hasImport(enclosingModule, className)) {
                 List<TextEdit> additionalTextEdits = new ArrayList<>();
                 TextEdit addImportEdit = createAddImportTextEdit(className, addImportRange);
@@ -680,29 +758,74 @@ public class CompletionProvider extends DocProvider {
             return item;
         });
 
-        items.addAll(astContext.getLanguageServerContext().getClassSource().classesBySimpleNamePrefix(namePrefix), header -> {
-            if (!includeEnums && header.isEnum()) return null;
-            if (!includeInterfaces && header.isInterface()) return null;
-            if (!includeClasses && (!header.isInterface() && !header.isEnum())) return null;
-            String className = header.className();
-            String classNameWithoutPackage = header.simpleName();
-            if (!classNameWithoutPackage.startsWith(namePrefix) || existingNames.contains(className)) return null;
-            existingNames.add(className);
-            String packageName = header.packageName();
-            CompletionItem item = CompletionItemFactory.createCompletion(
-                    classInfoToCompletionItemKind(header), classNameWithoutPackage);
-            item.setDetail(packageName);
-            boolean hasImport = GroovyLSUtils.hasImport(enclosingModule, className);
-            // sort imported classes higher
-            if (hasImport) item.setSortText("aa" + classNameWithoutPackage);
-            if (!packageName.isEmpty() && !packageName.equals(enclosingPackageName) && !hasImport) {
-                List<TextEdit> additionalTextEdits = new ArrayList<>();
-                TextEdit addImportEdit = createAddImportTextEdit(className, addImportRange);
-                additionalTextEdits.add(addImportEdit);
-                item.setAdditionalTextEdits(additionalTextEdits);
-            }
+        if (!namePrefix.isEmpty()) {
+            items.addAll(astContext.getLanguageServerContext().getClassSource().classesBySimpleNamePrefix(namePrefix), header -> {
+                if (!includeEnums && header.isEnum()) return null;
+                if (!includeInterfaces && header.isInterface()) return null;
+                if (!includeClasses && (!header.isInterface() && !header.isEnum())) return null;
+                String className = header.className();
+                String classNameWithoutPackage = header.simpleName();
+                if (!classNameWithoutPackage.startsWith(namePrefix) || existingNames.contains(className)) return null;
+                existingNames.add(className);
+                String packageName = header.packageName();
+                CompletionItem item = CompletionItemFactory.createCompletion(
+                        classInfoToCompletionItemKind(header), classNameWithoutPackage);
+                item.setDetail(packageName);
+                boolean hasImport = GroovyLSUtils.hasImport(enclosingModule, className);
+                item.setSortText(classCompletionSortText(classNameWithoutPackage, namePrefix, hasImport));
+                if (!packageName.isEmpty() && !packageName.equals(enclosingPackageName) && !hasImport) {
+                    List<TextEdit> additionalTextEdits = new ArrayList<>();
+                    TextEdit addImportEdit = createAddImportTextEdit(className, addImportRange);
+                    additionalTextEdits.add(addImportEdit);
+                    item.setAdditionalTextEdits(additionalTextEdits);
+                }
+                return item;
+            });
+        }
+
+        populatePackageAndQualifiedTypes(namePrefix, existingNames, includeClasses, includeInterfaces, includeEnums, items);
+    }
+
+    private void populatePackageAndQualifiedTypes(String namePrefix,
+                                                  Set<String> existingNames,
+                                                  boolean includeClasses,
+                                                  boolean includeInterfaces,
+                                                  boolean includeEnums,
+                                                  Completions items) {
+        if (namePrefix.isEmpty()) {
+            return;
+        }
+        if (namePrefix.indexOf('.') >= 0) {
+            String internalPrefix = ClassSourceUtils.toInternalName(namePrefix);
+            items.addAll(astContext.getLanguageServerContext().getClassSource().classesWithPrefix(internalPrefix), header -> {
+                if (!includeEnums && header.isEnum()) return null;
+                if (!includeInterfaces && header.isInterface()) return null;
+                if (!includeClasses && (!header.isInterface() && !header.isEnum())) return null;
+                String className = header.className();
+                if (!className.startsWith(namePrefix) || existingNames.contains(className)) return null;
+                existingNames.add(className);
+                CompletionItem item = CompletionItemFactory.createCompletion(
+                        classInfoToCompletionItemKind(header), className);
+                item.setDetail(header.packageName());
+                item.setSortText(classCompletionSortText(className, namePrefix, false));
+                return item;
+            });
+        }
+
+        items.addAll(astContext.getLanguageServerContext().getClassSource().packages(), packageName -> {
+            if (!packageName.startsWith(namePrefix)) return null;
+            CompletionItem item = CompletionItemFactory.createCompletion(CompletionItemKind.Module, packageName);
+            item.setInsertText(packageName + ".");
+            item.setSortText("3" + packageName);
             return item;
         });
+    }
+
+    static String classCompletionSortText(String className, String prefix, boolean imported) {
+        if (className.equals(prefix)) {
+            return "0" + className;
+        }
+        return (imported ? "1" : "2") + className;
     }
 
     private String getMemberName(String memberName, Range range, Position position) {

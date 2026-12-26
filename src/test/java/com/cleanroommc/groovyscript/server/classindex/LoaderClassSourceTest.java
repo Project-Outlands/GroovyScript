@@ -9,6 +9,7 @@ import net.minecraftforge.fml.common.discovery.cache.MemberFile;
 import net.minecraftforge.fml.common.discovery.cache.MemberRecord;
 import net.minecraftforge.fml.common.discovery.index.LoadIndex;
 import net.prominic.groovyls.classindex.ClassHeader;
+import net.prominic.groovyls.classindex.CompositeClassSource;
 import net.prominic.groovyls.classindex.Member;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -75,6 +76,33 @@ class LoaderClassSourceTest {
         // Keep the scans reachable: registering them is what makes this a loader-index test rather than a cache test.
         assertEquals(1, firstScan.records().length);
         assertEquals(2, secondScan.records().length);
+    }
+
+    @Test
+    void factoryIncludesArchivesOnBothSidesOfAClassDirectory() throws Exception {
+        File gameDir = Files.createDirectories(temp.resolve("game")).toFile();
+        File mods = Files.createDirectories(gameDir.toPath().resolve("mods")).toFile();
+        File first = jar(mods, "first.jar", Map.of("pkg/First", clazz("pkg/First", "first")));
+        File second = jar(mods, "second.jar", Map.of("pkg/Second", clazz("pkg/Second", "second")));
+        File classes = Files.createDirectories(gameDir.toPath().resolve("classes")).toFile();
+        Path directoryClass = classes.toPath().resolve("pkg/Directory.class");
+        Files.createDirectories(directoryClass.getParent());
+        Files.write(directoryClass, clazz("pkg/Directory", "directory"));
+
+        LoadIndex index = new LoadIndex(gameDir, List.of(first, classes, second));
+        register(index, gameDir, first);
+        register(index, gameDir, second);
+
+        CompositeClassSource source = ClassSourceFactory.fromLoadIndex(index);
+        assertNotNull(source.classInfo("pkg/First"));
+        assertNotNull(source.classInfo("pkg/Directory"));
+        assertNotNull(source.classInfo("pkg/Second"));
+        assertTrue(source.classesBySimpleNamePrefix("Directory").stream()
+                .anyMatch(header -> header.className().equals("pkg.Directory")));
+        assertTrue(source.classesBySimpleNamePrefix("First").stream()
+                .anyMatch(header -> header.className().equals("pkg.First")));
+        assertTrue(source.classesBySimpleNamePrefix("Second").stream()
+                .anyMatch(header -> header.className().equals("pkg.Second")));
     }
 
     private static JarScanRecord register(LoadIndex index, File gameDir, File jar) throws IOException {

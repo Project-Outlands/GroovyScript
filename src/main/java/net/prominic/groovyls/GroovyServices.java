@@ -216,6 +216,9 @@ public class GroovyServices implements TextDocumentService, WorkspaceService, La
             // we'll restore the original text after we're done handling the
             // completion request.
             didChange(didChangeParams);
+            // The placeholder changes the AST. Use the visitor produced for the temporary source,
+            // not the stale visitor captured before the edit.
+            visitor = compileAndVisitAST(unit, uri);
         }
 
         CompletableFuture<Either<List<CompletionItem>, CompletionList>> result = null;
@@ -274,6 +277,7 @@ public class GroovyServices implements TextDocumentService, WorkspaceService, La
             // we'll restore the original text after we're done handling the
             // signature help request.
             didChange(didChangeParams);
+            visitor = compileAndVisitAST(unit, uri);
         }
 
         try {

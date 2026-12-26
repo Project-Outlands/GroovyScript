@@ -26,6 +26,12 @@ import java.util.Set;
  */
 public final class FilteringClassSource implements ClassSource {
 
+    private static final String[] HIDDEN_PACKAGE_PREFIXES = {
+            "com.sun.",
+            "jdk.",
+            "sun."
+    };
+
     private final ClassSource delegate;
     private final GroovySecurityManager security;
 
@@ -88,7 +94,7 @@ public final class FilteringClassSource implements ClassSource {
     public List<String> packages() {
         List<String> result = new ArrayList<>();
         for (String packageName : delegate.packages()) {
-            if (security.isValidPackage(packageName + ".__placeholder")) {
+            if (!isHiddenPackage(packageName) && security.isValidPackage(packageName + ".__placeholder")) {
                 result.add(packageName);
             }
         }
@@ -170,7 +176,7 @@ public final class FilteringClassSource implements ClassSource {
     }
 
     private boolean isAllowed(@Nullable ClassHeader header) {
-        if (header == null) {
+        if (header == null || isHiddenPackage(header.className())) {
             return false;
         }
         String className = header.className();
@@ -186,6 +192,15 @@ public final class FilteringClassSource implements ClassSource {
             }
         }
         return true;
+    }
+
+    private static boolean isHiddenPackage(String className) {
+        for (String prefix : HIDDEN_PACKAGE_PREFIXES) {
+            if (className.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean isAllowed(ClassHeader header, Member member) {

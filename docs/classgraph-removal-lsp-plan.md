@@ -1,6 +1,7 @@
 # ClassGraph 移除、LSP 数据导出与编辑器兼容计划
 
-> 状态：Track A 已实施，自动构建与单元测试通过；待 dev/production 手动 LSP 验证
+> 状态：Track A 已实施，自动构建与单元测试通过；dev + Neovim 手动 LSP 验证通过，production 与自定义 textureDecoration 验证延后
+> 手动验证覆盖：类/成员/注册表补全、namespace 补全、hover、signature help、definition、references、rename、diagnostics、document/workspace symbols。Kate/KTextEditor 存在补全展示过滤问题，已确认不是 GRS 服务端问题。
 > 范围：GRS 的 ClassGraph 移除、Outlands `LoadIndex` 接入、运行时补全导出、注册表缓存、物品图标导出、独立 LSP 与编辑器插件兼容
 > 关联文档：`docs/java25-groovy6-outlands.md`
 

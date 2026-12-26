@@ -16,6 +16,8 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Function;
 
 public class Completions extends ArrayList<CompletionItem> {
@@ -85,7 +87,50 @@ public class Completions extends ArrayList<CompletionItem> {
     }
 
     public void addAllOfRegistry(IForgeRegistry<?> registry) {
-        addAllNamed(registry.getKeys());
+        addAllOfRegistry(registry.getKeys(), filter == null ? "" : filter);
+    }
+
+    void addAllOfRegistry(Iterable<ResourceLocation> keys, String currentFilter) {
+        int colon = currentFilter.indexOf(':');
+        if (colon < 0) {
+            Set<String> namespaces = new TreeSet<>();
+            List<ResourceLocation> defaultNamespaceMatches = new ArrayList<>();
+            for (ResourceLocation key : keys) {
+                namespaces.add(key.getNamespace());
+                if (!currentFilter.isEmpty()
+                        && "minecraft".equals(key.getNamespace())
+                        && key.getPath().startsWith(currentFilter)) {
+                    defaultNamespaceMatches.add(key);
+                }
+            }
+            for (String namespace : namespaces) {
+                if (namespace.startsWith(currentFilter)) {
+                    addNamespace(namespace);
+                }
+            }
+            addAllNamed(defaultNamespaceMatches);
+            return;
+        }
+
+        String namespace = currentFilter.substring(0, colon);
+        String pathPrefix = currentFilter.substring(colon + 1);
+        List<ResourceLocation> matches = new ArrayList<>();
+        for (ResourceLocation key : keys) {
+            if ((namespace.isEmpty() || namespace.equals(key.getNamespace()))
+                    && key.getPath().startsWith(pathPrefix)) {
+                matches.add(key);
+            }
+        }
+        addAllNamed(matches);
+    }
+
+    private void addNamespace(String namespace) {
+        if (reachedLimit()) {
+            return;
+        }
+        CompletionItem item = new CompletionItem(namespace + ":");
+        item.setKind(CompletionItemKind.Constant);
+        add(item);
     }
 
     public Either<List<CompletionItem>, CompletionList> getResult(boolean incomplete) {
